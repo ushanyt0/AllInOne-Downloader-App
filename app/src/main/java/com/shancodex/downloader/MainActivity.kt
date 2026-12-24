@@ -25,6 +25,8 @@ import com.yausername.youtubedl_android.YoutubeDL
 import com.yausername.youtubedl_android.YoutubeDLRequest
 import org.json.JSONObject
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.concurrent.LinkedBlockingQueue
 
 class MainActivity : Activity() {
@@ -435,11 +437,25 @@ class MainActivity : Activity() {
             val quality = o.getString("quality")
             val playlist = o.optBoolean("playlist")
             val subs = o.optBoolean("subs")
+            val platform = o.optString("platform", "")
 
             val job = File(cacheDir, "job_" + o.getString("jobId"))
             currentJobDirectory = job
             job.mkdirs()
             if (cancelRequested) throw InterruptedException("Download cancelled")
+
+            if (platform == "pinterest" && mode == "image") {
+                code = "downloading"
+                downloadPinterestImage(url, job)
+                code = "processing"
+                val imageFiles = job.walkTopDown().filter { it.isFile }.toList()
+                if (imageFiles.isEmpty()) throw Exception("Pinterest did not provide a downloadable image. The Pin may be private or require login.")
+                for (f in imageFiles) { if (cancelRequested) throw InterruptedException("Download cancelled"); saveToDownloads(f, job) }
+                status = "done"; percent = 100; code = "done"; detail = ""
+                updateDownloadNotification("Pinterest image saved", 100, false)
+                job.deleteRecursively(); currentJobDirectory = null
+                return
+            }
 
             val req = YoutubeDLRequest(url)
             req.addOption("--no-mtime")
@@ -524,6 +540,91 @@ class MainActivity : Activity() {
                 detail = (e.message ?: e.toString()).takeLast(300) + extra
                 updateDownloadNotification("Download failed", percent, false)
             }
+        }
+    }
+
+
+    /** Download the original public Pinterest Open Graph image for a Pin. */
+    private fun downloadPinterestImage(pageUrl: String, job: File) {
+        var connection: HttpURLConnection? = null
+        try {
+            connection = (URL(pageUrl).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 20000
+                readTimeout = 30000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
+                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            }
+            val html = connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val pageBase = connection.url.toString()
+            connection.disconnect()
+            connection = null
+
+            fun unescape(value: String): String = value
+                .replace("&amp;", "&").replace("&quot;", "\"")
+                .replace("&#39;", "'").replace("&lt;", "<").replace("&gt;", ">")
+                .replace("\\u0026", "&").replace("\\/", "/")
+
+            val tags = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html).map { it.value }.toList()
+            var imageUrl: String? = null
+            for (tag in tags) {
+                val attrs = Regex("""([\w:-]+)\s*=\s*["']([^"']*)["']""").findAll(tag)
+                    .associate { it.groupValues[1].lowercase() to unescape(it.groupValues[2]) }
+                val key = (attrs["property"] ?: attrs["name"] ?: attrs["itemprop"] ?: "").lowercase()
+                if (key in listOf("og:image:secure_url", "og:image", "twitter:image", "twitter:image:src")) {
+                    imageUrl = attrs["content"]?.takeIf { it.isNotBlank() }
+                    if (imageUrl != null) break
+                }
+            }
+            val source = imageUrl ?: throw Exception("Could not find a public Pinterest image. This Pin may be private, restricted, or require login.")
+            val resolved = URL(URL(pageBase), source)
+            val asset = (resolved.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = true
+                connectTimeout = 20000
+                readTimeout = 30000
+                setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
+                setRequestProperty("Referer", "https://www.pinterest.com/")
+            }
+            try {
+                val type = (asset.contentType ?: "").substringBefore(";").lowercase()
+                val ext = when {
+                    type.contains("png") -> "png"
+                    type.contains("webp") -> "webp"
+                    type.contains("gif") -> "gif"
+                    type.contains("jpeg") || type.contains("jpg") -> "jpg"
+                    else -> resolved.path.substringAfterLast('.', "").lowercase()
+                        .takeIf { it.matches(Regex("[a-z0-9]{2,5}")) } ?: "jpg"
+                }
+                if (!type.startsWith("image/") && ext !in listOf("jpg", "jpeg", "png", "webp", "gif")) {
+                    throw Exception("Pinterest returned a non-image resource.")
+                }
+                val output = File(job, "Pinterest_" + System.currentTimeMillis() + "." + ext)
+                val total = asset.contentLengthLong
+                asset.inputStream.use { input ->
+                    output.outputStream().buffered().use { out ->
+                        val buffer = ByteArray(65536)
+                        var copied = 0L
+                        while (true) {
+                            if (cancelRequested) throw InterruptedException("Download cancelled")
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            out.write(buffer, 0, count)
+                            copied += count
+                            if (total > 0) {
+                                percent = ((copied * 100) / total).toInt().coerceIn(0, 99)
+                                sizeTxt = (copied / 1024).toString() + " KB"
+                                code = "downloading"
+                                updateDownloadNotification("Downloading Pinterest image", percent, true)
+                            }
+                        }
+                    }
+                }
+                if (output.length() == 0L) throw Exception("Pinterest returned an empty file.")
+            } finally {
+                asset.disconnect()
+            }
+        } finally {
+            connection?.disconnect()
         }
     }
 
@@ -636,7 +737,11 @@ class MainActivity : Activity() {
             "mp4" -> "video/mp4"
             "mp3" -> "audio/mpeg"
             "webm" -> "video/webm"
-            "m4a" -> "audio/mp4"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "m4a" -> "audio/mp4
             "vtt" -> "text/vtt"
             else -> "application/octet-stream"
         }
