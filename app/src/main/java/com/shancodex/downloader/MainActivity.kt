@@ -456,6 +456,24 @@ class MainActivity : Activity() {
                 job.deleteRecursively(); currentJobDirectory = null
                 return
             }
+            if (platform == "pinterest" && mode == "video") {
+                code = "downloading"
+                val directVideo = try { downloadPinterestVideo(url, job); true } catch (e: Throwable) {
+                    if (cancelRequested) throw InterruptedException("Download cancelled")
+                    logLine = "Direct Pinterest video unavailable; trying yt-dlp"
+                    false
+                }
+                if (directVideo) {
+                    code = "processing"
+                    val videoFiles = job.walkTopDown().filter { it.isFile }.toList()
+                    for (f in videoFiles) { if (cancelRequested) throw InterruptedException("Download cancelled"); saveToDownloads(f, job) }
+                    if (videoFiles.isEmpty()) throw Exception("Pinterest returned no video file.")
+                    status = "done"; percent = 100; code = "done"; detail = ""
+                    updateDownloadNotification("Pinterest video saved", 100, false)
+                    job.deleteRecursively(); currentJobDirectory = null
+                    return
+                }
+            }
 
             val req = YoutubeDLRequest(url)
             req.addOption("--no-mtime")
@@ -566,8 +584,10 @@ class MainActivity : Activity() {
                 .replace("\\u0026", "&").replace("\\/", "/")
 
             val tags = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html).map { it.value }.toList()
-            var imageUrl: String? = null
+            var imageUrl: String? = Regex(""" "orig"\\s*:\\s*\\{[^}]*"url"\\s*:\\s*"([^"]+) """.trim())
+                .find(html)?.groupValues?.get(1)?.let { unescape(it) }
             for (tag in tags) {
+                if (imageUrl != null) break
                 val attrs = Regex("""([\w:-]+)\s*=\s*["']([^"']*)["']""").findAll(tag)
                     .associate { it.groupValues[1].lowercase() to unescape(it.groupValues[2]) }
                 val key = (attrs["property"] ?: attrs["name"] ?: attrs["itemprop"] ?: "").lowercase()
@@ -626,6 +646,73 @@ class MainActivity : Activity() {
         } finally {
             connection?.disconnect()
         }
+    }
+
+
+    /** Try the Pin's direct Open Graph video URL before falling back to yt-dlp. */
+    private fun downloadPinterestVideo(pageUrl: String, job: File) {
+        val page = (URL(pageUrl).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 20000
+            readTimeout = 30000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
+        }
+        val html: String
+        val base: String
+        try {
+            html = page.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            base = page.url.toString()
+        } finally { page.disconnect() }
+        val tags = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html).map { it.value }
+        var source: String? = null
+        for (tag in tags) {
+            val attrs = Regex("""([\w:-]+)\s*=\s*["']([^"']*)["']""").findAll(tag)
+                .associate { it.groupValues[1].lowercase() to it.groupValues[2].replace("&amp;", "&").replace("&quot;", "\"") }
+            val key = (attrs["property"] ?: attrs["name"] ?: "").lowercase()
+            if (key in listOf("og:video:secure_url", "og:video", "og:video:url", "twitter:player:stream")) {
+                source = attrs["content"]?.takeIf { it.isNotBlank() }
+                if (source != null) break
+            }
+        }
+        val videoUrl = source ?: throw Exception("No direct Pinterest video URL")
+        val resolved = URL(URL(base), videoUrl)
+        val asset = (resolved.openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 20000
+            readTimeout = 30000
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36")
+            setRequestProperty("Referer", "https://www.pinterest.com/")
+        }
+        try {
+            val type = (asset.contentType ?: "").substringBefore(";").lowercase()
+            if (!type.startsWith("video/") && resolved.path.substringAfterLast('.', "").lowercase() !in listOf("mp4", "m4v", "webm", "mov")) {
+                throw Exception("Pinterest Open Graph URL is not a direct video file")
+            }
+            val ext = when {
+                type.contains("webm") -> "webm"
+                type.contains("quicktime") -> "mov"
+                else -> "mp4"
+            }
+            val output = File(job, "Pinterest_" + System.currentTimeMillis() + "." + ext)
+            val total = asset.contentLengthLong
+            asset.inputStream.use { input -> output.outputStream().buffered().use { out ->
+                val buffer = ByteArray(65536)
+                var copied = 0L
+                while (true) {
+                    if (cancelRequested) throw InterruptedException("Download cancelled")
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    out.write(buffer, 0, count)
+                    copied += count
+                    if (total > 0) {
+                        percent = ((copied * 100) / total).toInt().coerceIn(0, 99)
+                        sizeTxt = (copied / 1024).toString() + " KB"
+                        updateDownloadNotification("Downloading Pinterest video", percent, true)
+                    }
+                }
+            } }
+            if (output.length() == 0L) throw Exception("Pinterest returned an empty video.")
+        } finally { asset.disconnect() }
     }
 
     private fun cancelCurrentDownload() {
