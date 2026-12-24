@@ -688,9 +688,10 @@ class MainActivity : Activity() {
             if (!type.startsWith("video/") && resolved.path.substringAfterLast('.', "").lowercase() !in listOf("mp4", "m4v", "webm", "mov")) {
                 throw Exception("Pinterest Open Graph URL is not a direct video file")
             }
+            val pathExt = resolved.path.substringAfterLast('.', "").lowercase()
             val ext = when {
-                type.contains("webm") -> "webm"
-                type.contains("quicktime") -> "mov"
+                type.contains("webm") || pathExt == "webm" -> "webm"
+                type.contains("quicktime") || pathExt == "mov" -> "mov"
                 else -> "mp4"
             }
             val output = File(job, "Pinterest_" + System.currentTimeMillis() + "." + ext)
@@ -824,6 +825,8 @@ class MainActivity : Activity() {
             "mp4" -> "video/mp4"
             "mp3" -> "audio/mpeg"
             "webm" -> "video/webm"
+            "m4v" -> "video/mp4"
+            "mov" -> "video/quicktime"
             "jpg", "jpeg" -> "image/jpeg"
             "png" -> "image/png"
             "webp" -> "image/webp"
