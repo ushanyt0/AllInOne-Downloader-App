@@ -300,7 +300,7 @@ function addToQueue(){
   if(dom.length&&!dom.some(function(d){return low.indexOf(d)>-1;})){show({code:"wrongsite",percent:0,status:"idle",detail:""});return;}
   if(!window.Android){show({code:"nobridge",percent:0,status:"idle",detail:""});return;}
   var yt=(plat==="auto"||plat==="youtube");
-  var task={url:u,mode:(plat==="pinterest"?pinterestMedia:mode),platform:plat,quality:document.getElementById("quality").value,playlist:yt&&document.getElementById("playlist").checked,subs:yt&&document.getElementById("subs").checked};pendingHistory.push({url:u,platform:plat,mode:mode,quality:task.quality,date:new Date().toLocaleString()});Android.enqueue(JSON.stringify(task));
+  var task={url:u,mode:(plat==="pinterest"?pinterestMedia:mode),platform:plat,quality:document.getElementById("quality").value,playlist:yt&&document.getElementById("playlist").checked,subs:yt&&document.getElementById("subs").checked};pendingHistory.push({url:u,platform:plat,mode:task.mode,quality:task.quality,date:new Date().toLocaleString()});Android.enqueue(JSON.stringify(task));
   document.getElementById("queueCount").textContent=L[lang].queueLabel+": "+Android.queueCount();
   document.getElementById("msg").textContent=L[lang].queued;
   clearInterval(timer);timer=setInterval(poll,1000);
@@ -473,7 +473,7 @@ function go(){
     return;
   }
   var yt=(plat==="auto"||plat==="youtube");
-  var task={url:u,mode:(plat==="pinterest"?pinterestMedia:mode),platform:plat,quality:document.getElementById("quality").value,playlist:yt&&document.getElementById("playlist").checked,subs:yt&&document.getElementById("subs").checked};pendingHistory.push({url:u,platform:plat,mode:mode,quality:task.quality,date:new Date().toLocaleString()});Android.start(JSON.stringify(task));
+  var task={url:u,mode:(plat==="pinterest"?pinterestMedia:mode),platform:plat,quality:document.getElementById("quality").value,playlist:yt&&document.getElementById("playlist").checked,subs:yt&&document.getElementById("subs").checked};pendingHistory.push({url:u,platform:plat,mode:task.mode,quality:task.quality,date:new Date().toLocaleString()});Android.start(JSON.stringify(task));
   clearInterval(timer);
   timer=setInterval(poll,1000);
 }
