@@ -584,7 +584,7 @@ class MainActivity : Activity() {
                 .replace("\\u0026", "&").replace("\\/", "/")
 
             val tags = Regex("<meta\\b[^>]*>", RegexOption.IGNORE_CASE).findAll(html).map { it.value }.toList()
-            var imageUrl: String? = Regex("\\"orig\\"\\\\s*:\\\\s*\\\\{[^}]*\\"url\\"\\\\s*:\\\\s*\\"([^\\"]+)\\"")
+            var imageUrl: String? = Regex("\"orig\"\\s*:\\s*\\{[^}]*\"url\"\\s*:\\s*\"([^\"]+)\"")
                 .find(html)?.groupValues?.get(1)?.let { unescape(it) }
             for (tag in tags) {
                 if (imageUrl != null) break
